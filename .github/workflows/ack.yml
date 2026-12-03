@@ -3,16 +3,14 @@
 # that is following our practices. Initial version is checking correct label
 # presence.
 name: ack
+# Compatibility interface for consumers outside this coordinated migration.
+# New callers use ack-check.yml plus ack-update.yml; this file has no event trigger.
 on:
-  issues:
-    types: [opened, reopened]
-  merge_group:
-  # Requires a workflow-specific event policy; see ../ACK_WORKFLOW_POLICY.md.
-  pull_request_target:
-    types: [opened, labeled, unlabeled, synchronize]
-  workflow_call: # allows reuse of this workflow from other devtools repos
+  workflow_call:
     secrets:
       BOT_PAT:
+        required: false
+      ANSIBUDDY_BOT_PAT:
         required: false
 
 permissions:
