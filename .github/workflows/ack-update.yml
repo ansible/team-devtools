@@ -31,7 +31,8 @@ jobs:
   update:
     if: >-
       github.event_name == 'issues' ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     environment:
       name: ack
@@ -58,7 +59,7 @@ jobs:
             if (!eventRun || !Number.isSafeInteger(eventRun.id)) throw new Error('Missing workflow run ID.');
             const {data: run} = await github.rest.actions.getWorkflowRun({...repo, run_id: eventRun.id});
             if (run.repository?.full_name !== fullName || run.status !== 'completed' ||
-                !['success', 'failure'].includes(run.conclusion) ||
+                run.conclusion !== 'success' ||
                 !/^[0-9a-f]{40}$/i.test(run.head_sha || '')) {
               throw new Error('Invalid workflow run identity, status, or SHA.');
             }
@@ -99,15 +100,34 @@ jobs:
               return labels;
             }
             const labels = inferLabels(pr);
-            const rules = JSON.parse(process.env.EXTRA_LABEL_RULES || '[]');
+            const rawRules = process.env.EXTRA_LABEL_RULES || '[]';
+            if (rawRules.length > 65536) throw new Error('Extra label rules exceed size limit.');
+            const rules = JSON.parse(rawRules);
             if (!Array.isArray(rules)) throw new Error('Extra label rules must be an array.');
+            if (rules.length > 20) throw new Error('At most 20 extra label rules are allowed.');
+            let patternCount = 0;
             for (const rule of rules) {
-              if (typeof rule.label !== 'string' || !rule.label) throw new Error('Missing extra label name.');
-              const matchesRule = ['title', 'body', 'branch'].some(field =>
-                (rule[field] || []).some(pattern => new RegExp(pattern, 'im').test(
-                  field === 'branch' ? pr.head.ref : (pr[field] || ''))));
-              if (matchesRule) labels.push(rule.label);
+              if (!rule || typeof rule.label !== 'string' || !rule.label || rule.label.length > 50) {
+                throw new Error('Invalid extra label name.');
+              }
+              for (const field of ['title', 'body', 'branch']) {
+                if (rule[field] === undefined) continue;
+                if (!Array.isArray(rule[field])) throw new Error('Rule patterns must be arrays.');
+                for (const pattern of rule[field]) {
+                  if (typeof pattern !== 'string' || pattern.length > 256 || ++patternCount > 60) {
+                    throw new Error('Extra label patterns exceed type, size, or count limits.');
+                  }
+                }
+              }
             }
+            // Fixed synchronous code, with patterns/content passed only as data.
+            // Bound the whole regex evaluation, including catastrophic backtracking.
+            const extraLabels = require('node:vm').runInNewContext(`
+              rules.filter(rule => ['title', 'body', 'branch'].some(field =>
+                (rule[field] || []).some(pattern => new RegExp(pattern, 'im').test(text[field]))
+              )).map(rule => rule.label)
+            `, {rules, text: {title: pr.title || '', body: pr.body || '', branch: pr.head.ref}}, {timeout: 100});
+            labels.push(...extraLabels);
             const missing = [...new Set(labels)].filter(label => !pr.labels.some(current => current.name === label));
             if (missing.length) await github.rest.issues.addLabels({...repo, issue_number: pr.number, labels: missing});
             const classified = pr.labels.some(label => required.has(label.name)) || labels.some(label => required.has(label));
@@ -148,7 +168,9 @@ jobs:
             }`, {project: data.organization.projectV2.id, content: process.env.CONTENT_ID});
 
       - name: Enable auto-merge for supported bots
-        if: steps.resolve.outputs.has-bot-token == 'true' && steps.resolve.outputs.eligible-bot == 'true'
+        if: >-
+          github.event.workflow_run.conclusion == 'success' &&
+          steps.resolve.outputs.has-bot-token == 'true' && steps.resolve.outputs.eligible-bot == 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.BOT_PAT || secrets.ANSIBUDDY_BOT_PAT }}

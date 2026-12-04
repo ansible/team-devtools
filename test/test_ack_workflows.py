@@ -17,9 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
 
 
-def workflow(name: str) -> dict[str, Any]:
+def workflow(name: str) -> dict[str | bool, Any]:
     """Load trusted workflow definitions for script and permission tests."""
-    value: dict[str, Any] = yaml.safe_load(
+    value: dict[str | bool, Any] = yaml.safe_load(
         (ROOT / ".github/workflows" / name).read_text()
     )
     return value
@@ -282,3 +282,105 @@ def test_issue_project_identity_comes_from_github_event(data: dict[str, Any]) ->
     result = execute(script("ack-update.yml", "issue"), data)
     assert result["outputs"] == {"content-id": "I_4"}
     assert result["mutations"] == []
+
+
+def test_failed_ack_never_mutates_or_authorizes_merge(data: dict[str, Any]) -> None:
+    data["run"]["conclusion"] = "failure"
+    data["pr"]["user"] = {"login": "dependabot[bot]", "type": "Bot"}
+    data["env"]["HAS_BOT_TOKEN"] = "true"  # noqa: S105 - presence flag
+    result = execute(script("ack-update.yml", "resolve"), data)
+    assert result["error"]
+    assert result["mutations"] == []
+    assert result["outputs"] == {}
+
+
+@pytest.mark.parametrize(
+    "rules",
+    (
+        [{"label": "minor", "body": ["x" * 257]}],
+        [{"label": "minor", "body": ["x"] * 61}],
+        [{"label": "minor"}] * 21,
+        [{"label": "minor", "body": "not-an-array"}],
+        [{"label": "minor", "body": [3]}],
+        [None],
+        [{"label": "minor", "body": ["["]}],
+        [{"label": "minor", "body": ["^(a+)+$"]}],
+    ),
+)
+def test_extra_rules_fail_before_mutation(
+    data: dict[str, Any], rules: list[object]
+) -> None:
+    data["pr"]["body"] = "a" * 30000 + "!"
+    data["env"]["EXTRA_LABEL_RULES"] = json.dumps(rules)
+    result = execute(script("ack-update.yml", "resolve"), data)
+    assert result["error"]
+    assert result["mutations"] == []
+    assert result["outputs"] == {}
+
+
+def test_classification_logic_is_identical_in_all_three_workflows() -> None:
+    blocks = []
+    for name in ("ack-pr.yml", "ack-check.yml", "ack-update.yml"):
+        steps = next(iter(workflow(name)["jobs"].values()))["steps"]
+        source = next(
+            s["with"]["script"] for s in steps if "script" in s.get("with", {})
+        )
+        start = source.index("const required = ")
+        end = source.index("\n}", start) + 2
+        blocks.append(source[start:end])
+    assert blocks[0] == blocks[1] == blocks[2]
+
+
+def test_ambiguous_coverage_identity_fails_but_stale_run_skips(
+    data: dict[str, Any],
+) -> None:
+    data["candidates"] = [data["pr"], copy.deepcopy(data["pr"])]
+    result = execute(script("coverage.yml", "resolve"), data)
+    assert result["error"] == "Ambiguous current PR identity."
+    assert result["outputs"] == {}
+    data["candidates"] = []
+    result = execute(script("coverage.yml", "resolve"), data)
+    assert not result.get("error")
+    assert result["outputs"] == {}
+    assert result["notices"]
+
+
+def test_legacy_merge_has_same_head_guard() -> None:
+    steps = workflow("ack.yml")["jobs"]["ack"]["steps"]
+    merge = next(s for s in steps if s.get("name", "").startswith("Enable auto-merge"))
+    assert '--match-head-commit "$HEAD_SHA"' in merge["run"]
+    assert merge["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha }}"
+
+
+def test_own_coverage_caller_uses_trusted_source_identity() -> None:
+    caller = workflow("coverage-run.yml")
+    job = caller["jobs"]["coverage"]
+    assert caller[True]["workflow_run"]["workflows"] == ["test"]
+    assert job["uses"] == "./.github/workflows/coverage.yml"
+    assert job["with"]["source-workflow"] == ".github/workflows/test.yml"
+    assert "inherit" not in job["secrets"]
+
+
+@pytest.mark.parametrize(
+    ("event", "conclusion", "allowed"),
+    (
+        ("workflow_run", "success", True),
+        ("workflow_run", "failure", False),
+        ("issues", "failure", True),
+        ("pull_request", "success", False),
+        ("workflow_dispatch", "success", False),
+    ),
+)
+def test_ack_job_retains_the_callers_event_boundary(
+    data: dict[str, Any], event: str, conclusion: str, *, allowed: bool
+) -> None:
+    condition = workflow("ack-update.yml")["jobs"]["update"]["if"]
+    condition = condition.replace("github.event_name", "context.eventName").replace(
+        "github.event.", "context.payload."
+    )
+    data["eventName"] = event
+    data["payload"] = {
+        "workflow_run": {"event": "pull_request", "conclusion": conclusion}
+    }
+    result = execute(f"core.setOutput('allowed', {condition});", data)
+    assert result["outputs"]["allowed"] is allowed

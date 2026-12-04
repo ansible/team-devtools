@@ -94,7 +94,8 @@ jobs:
           )
         run: |
           set -e
-          gh pr merge --auto --squash "$PR_URL" || echo "::warning::Failed to auto-merge PR $PR_URL"
+          gh pr merge --match-head-commit "$HEAD_SHA" --auto --squash "$PR_URL" || echo "::warning::Failed to auto-merge PR $PR_URL"
         env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ env.BOT_PAT }}

@@ -66,8 +66,9 @@ jobs:
                 pr.base.repo.full_name === fullName &&
                 pr.head.repo?.full_name === run.head_repository.full_name &&
                 pr.head.ref === run.head_branch && pr.head.sha === run.head_sha);
-              if (matches.length !== 1) {
-                core.notice('No unique current PR matches this run; skipping stale, closed, or ambiguous PRs.');
+              if (matches.length > 1) throw new Error('Ambiguous current PR identity.');
+              if (matches.length === 0) {
+                core.notice('No current PR matches this run; skipping stale or closed PRs.');
                 return;
               }
               const {data: pr} = await github.rest.pulls.get({...repo, pull_number: matches[0].number});

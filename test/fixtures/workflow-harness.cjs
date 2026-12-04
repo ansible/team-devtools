@@ -18,6 +18,7 @@ const github = {
   },
 };
 const context = {
+  eventName: input.eventName || "workflow_run",
   payload: input.payload || { workflow_run: { id: 12 } },
   repo: { owner: "ansible", repo: "example" },
 };
@@ -35,11 +36,13 @@ Object.assign(process.env, input.env || {});
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
 (async () => {
   try {
-    await new AsyncFunction("github", "context", "core", input.script)(
-      github,
-      context,
-      core,
-    );
+    await new AsyncFunction(
+      "github",
+      "context",
+      "core",
+      "require",
+      input.script,
+    )(github, context, core, require);
     console.log(JSON.stringify({ failure, mutations, notices, outputs }));
   } catch (error) {
     console.log(JSON.stringify({ error: error.message, mutations, outputs }));

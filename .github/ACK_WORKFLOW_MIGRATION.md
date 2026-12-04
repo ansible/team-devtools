@@ -88,3 +88,42 @@ optional source-commit check publisher. The original `finalize.yml` interface
 is retained for external callers: changing its read-only permission contract
 would reject their workflows. Migrated callers use the new pinned interface;
 legacy consumers must adopt it separately.
+
+## Review clarifications
+
+The trusted ACK updater only authorizes writes for a successful source ACK run.
+It re-fetches the source run and current PR from GitHub; failed/cancelled runs
+cannot label, enroll a PR, or enable bot auto-merge. Both the new and legacy
+bot auto-merge commands use `--match-head-commit` to reject a changed head.
+The three inline classification blocks are kept in parity by a regression test.
+The reusable check is named `ack check`; the direct PR entry remains `ack` and
+job IDs remain unchanged.
+
+`workflow_call` preserves the caller's GitHub context and event payload. Call
+`ack-update.yml` from a `workflow_run` caller whose source event is
+`pull_request`; an ordinary PR or manual caller is intentionally ineligible for
+privileged execution. The direct issue handler remains supported. Adding a
+catch-all `workflow_call` authorization path would weaken this event boundary.
+
+Extra-label rules are trusted caller configuration, but PR content is untrusted.
+The updater accepts at most 20 rules and 60 string patterns, each at most 256
+characters, in at most 64 KiB of JSON. All extra-pattern matching runs as fixed,
+synchronous code with a 100 ms execution limit. Invalid or pathological patterns
+fail before any label write. Pattern values are data, never JavaScript source.
+
+`coverage-run.yml` connects this repository's completed `test` runs to the new
+hardened coverage interface. The local reusable reference selects the same
+trusted default-branch revision as the workflow-run caller. Neither PR numbers
+nor checkout refs are read from coverage artifacts. The old reusable finalizer
+and `pr_number` producer remain for external compatibility; this repository's
+new analysis path does not consume them.
+
+Coverage resolution fails on ambiguous current matches. A superseded or closed
+PR is deliberately a no-op: it must not analyze or publish a success check on a
+newer head. A skipped workflow-run job on the default branch does not satisfy a
+required scanner/source-commit check on a different PR SHA. Likewise, a PR that
+changes after initial resolution is skipped rather than analyzed under stale
+identity. Live post-merge permission, secret, and required-check validation
+remains necessary; local tests do not establish those production settings.
+
+[Reusable workflow GitHub context](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#github-context)

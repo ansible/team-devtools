@@ -1,5 +1,5 @@
 ---
-name: ack
+name: ack check
 on:
   workflow_call:
 permissions:

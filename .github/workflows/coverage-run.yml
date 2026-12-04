@@ -1,0 +1,19 @@
+---
+name: coverage follow-up
+on:
+  workflow_run:
+    workflows: [test]
+    types: [completed]
+permissions:
+  actions: read
+  checks: write
+  contents: read
+  pull-requests: read
+jobs:
+  coverage:
+    if: github.event.workflow_run.conclusion == 'success'
+    uses: ./.github/workflows/coverage.yml
+    with:
+      source-workflow: .github/workflows/test.yml
+    secrets:
+      CICD_ORG_SONAR_TOKEN_CICD_BOT: ${{ secrets.CICD_ORG_SONAR_TOKEN_CICD_BOT }}
