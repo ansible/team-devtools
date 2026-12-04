@@ -2,7 +2,7 @@
 # ack workflow runs on any change made to a pull-request and aims to verify
 # that is following our practices. Initial version is checking correct label
 # presence.
-name: ack
+name: ack compatibility
 # Compatibility interface for consumers outside this coordinated migration.
 # New callers use ack-check.yml plus ack-update.yml; this file has no event trigger.
 on:
@@ -87,7 +87,8 @@ jobs:
         # do not use github.actor as this can be someone else than the PR author
         if: >
           env.BOT_PAT != null &&
-          github.event.pull_request != null && (
+          github.event.pull_request != null &&
+          github.event.pull_request.user.type == 'Bot' && (
           github.event.pull_request.user.login == 'dependabot[bot]' ||
           github.event.pull_request.user.login == 'pre-commit-ci[bot]' ||
           github.event.pull_request.user.login == 'renovate[bot]'

@@ -96,8 +96,10 @@ It re-fetches the source run and current PR from GitHub; failed/cancelled runs
 cannot label, enroll a PR, or enable bot auto-merge. Both the new and legacy
 bot auto-merge commands use `--match-head-commit` to reject a changed head.
 The three inline classification blocks are kept in parity by a regression test.
-The reusable check is named `ack check`; the direct PR entry remains `ack` and
-job IDs remain unchanged.
+The reusable check is named `ack check`, compatibility ACK is named
+`ack compatibility`, and only the direct PR entry is named `ack`. Job IDs remain
+unchanged. Reusable calls belong to the caller run; they do not create an
+independent workflow-run completion with their own display name.
 
 `workflow_call` preserves the caller's GitHub context and event payload. Call
 `ack-update.yml` from a `workflow_run` caller whose source event is
@@ -118,12 +120,41 @@ nor checkout refs are read from coverage artifacts. The old reusable finalizer
 and `pr_number` producer remain for external compatibility; this repository's
 new analysis path does not consume them.
 
-Coverage resolution fails on ambiguous current matches. A superseded or closed
-PR is deliberately a no-op: it must not analyze or publish a success check on a
-newer head. A skipped workflow-run job on the default branch does not satisfy a
-required scanner/source-commit check on a different PR SHA. Likewise, a PR that
-changes after initial resolution is skipped rather than analyzed under stale
-identity. Live post-merge permission, secret, and required-check validation
-remains necessary; local tests do not establish those production settings.
+Coverage resolution fails when there is no unique open PR matching the source
+run, or when the PR changes during the validation re-fetch. Stale/closed runs
+therefore report failure without scanning or publishing a source-commit check.
+This stricter result avoids relying on each caller's required-check settings
+to distinguish a no-analysis wrapper run from completed analysis.
 
 [Reusable workflow GitHub context](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations#github-context)
+
+## Sonar privileged-checkout control review
+
+CodeQL alert #66 was reviewed and dismissed as a false positive at commit
+`1e3dcd5`. This is a scoped control review, not a general waiver for privileged
+checkouts. The selected PR revision is static-analysis input; no PR build,
+package manager, local action, or repository script executes with credentials.
+
+- Source identity is fetched from the GitHub API and matched against the current
+  PR repository, branch, and SHA. Checkout must match that exact SHA.
+- Checkout credentials are not persisted. Coverage artifacts are downloaded
+  outside the checkout and cannot supply PR identity or scanner configuration.
+- Scanner properties are allowlisted from the default branch before checkout of
+  PR source, then stored outside the workspace. An absolute `project.settings`
+  argument overrides the PR properties file; host URL is fixed and SCA is off.
+- The pinned Sonar action `d209202bc7d53ff1cc128f7f907dac145c9d6ae9` installs and
+  verifies its scanner, then invokes that scanner. Its Maven/Gradle detection
+  only emits warnings; it does not execute either build system. The Sonar token
+  is supplied only to this scan step.
+- The CodeQL high-severity query flags potential execution even when it finds no
+  known poisonable step. The control review found no PR-controlled execution
+  path in this workflow and pinned action. Trusted static analyzers processing
+  hostile source remain the normal residual parser/supply-chain risk.
+
+Reopen the security review if the action pin, executable-property allowlist,
+post-checkout commands, or dependency/SCA behavior changes. Dismissal does not
+replace live fork/Sonar permission and secret validation during rollout.
+
+[Reviewed scanner entrypoint](https://github.com/SonarSource/sonarqube-scan-action/blob/d209202bc7d53ff1cc128f7f907dac145c9d6ae9/src/main/index.js)
+[Reviewed scanner execution](https://github.com/SonarSource/sonarqube-scan-action/blob/d209202bc7d53ff1cc128f7f907dac145c9d6ae9/src/main/run-sonar-scanner.js)
+[CodeQL high-severity checkout query](https://github.com/github/codeql/blob/main/actions/ql/src/Security/CWE-829/UntrustedCheckoutHigh.ql)

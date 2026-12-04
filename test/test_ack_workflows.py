@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -331,7 +332,7 @@ def test_classification_logic_is_identical_in_all_three_workflows() -> None:
     assert blocks[0] == blocks[1] == blocks[2]
 
 
-def test_ambiguous_coverage_identity_fails_but_stale_run_skips(
+def test_ambiguous_and_missing_coverage_identity_fail(
     data: dict[str, Any],
 ) -> None:
     data["candidates"] = [data["pr"], copy.deepcopy(data["pr"])]
@@ -340,9 +341,8 @@ def test_ambiguous_coverage_identity_fails_but_stale_run_skips(
     assert result["outputs"] == {}
     data["candidates"] = []
     result = execute(script("coverage.yml", "resolve"), data)
-    assert not result.get("error")
+    assert result["error"] == "No current PR matches this source run."
     assert result["outputs"] == {}
-    assert result["notices"]
 
 
 def test_legacy_merge_has_same_head_guard() -> None:
@@ -384,3 +384,70 @@ def test_ack_job_retains_the_callers_event_boundary(
     }
     result = execute(f"core.setOutput('allowed', {condition});", data)
     assert result["outputs"]["allowed"] is allowed
+
+
+@pytest.mark.parametrize("suffix", ("", "@main"))
+def test_direct_ack_source_matches_the_production_default(
+    data: dict[str, Any], suffix: str
+) -> None:
+    env = workflow("ack-update.yml")["jobs"]["update"]["steps"][0]["env"]
+    match = re.fullmatch(
+        r"\$\{\{ inputs\.source-workflow \|\| '([^']+)' \}\}",
+        env["EXPECTED_WORKFLOW"],
+    )
+    assert match is not None
+    assert match[1] == ".github/workflows/ack-pr.yml"
+    data["env"]["EXPECTED_WORKFLOW"] = match[1]
+    data["run"]["path"] = ".github/workflows/ack-pr.yml" + suffix
+    result = execute(script("ack-update.yml", "resolve"), data)
+    assert result["mutations"][0]["labels"] == ["fix"]
+    data["run"]["path"] = ".github/workflows/ack.yml"
+    result = execute(script("ack-update.yml", "resolve"), data)
+    assert result["error"]
+    assert result["mutations"] == []
+
+
+@pytest.mark.parametrize(
+    "login", ("dependabot[bot]", "pre-commit-ci[bot]", "renovate[bot]", "contributor")
+)
+@pytest.mark.parametrize("user_type", ("Bot", "User"))
+def test_legacy_auto_merge_requires_a_supported_bot_type(
+    data: dict[str, Any], login: str, user_type: str
+) -> None:
+    steps = workflow("ack.yml")["jobs"]["ack"]["steps"]
+    merge = next(s for s in steps if s.get("name", "").startswith("Enable auto-merge"))
+    condition = (
+        merge["if"]
+        .replace("env.BOT_PAT", "true")
+        .replace("github.event.", "context.payload.")
+    )
+    data["payload"] = {"pull_request": {"user": {"login": login, "type": user_type}}}
+    result = execute(f"core.setOutput('allowed', {condition});", data)
+    assert result["outputs"]["allowed"] is (
+        user_type == "Bot" and login != "contributor"
+    )
+
+
+@pytest.mark.parametrize("change", ("closed", "head", "branch", "repository"))
+def test_pr_changed_during_coverage_resolution_fails(
+    data: dict[str, Any], change: str
+) -> None:
+    data["fresh"] = copy.deepcopy(data["pr"])
+    if change == "closed":
+        data["fresh"]["state"] = "closed"
+    elif change == "head":
+        data["fresh"]["head"]["sha"] = "b" * 40
+    elif change == "branch":
+        data["fresh"]["head"]["ref"] = "other"
+    else:
+        data["fresh"]["head"]["repo"]["full_name"] = "other/example"
+    result = execute(script("coverage.yml", "resolve"), data)
+    assert result["error"] == "PR changed during coverage validation."
+    assert result["outputs"] == {}
+
+
+def test_only_direct_ack_entry_has_the_listener_display_name() -> None:
+    names = [workflow(n)["name"] for n in ("ack-pr.yml", "ack-check.yml", "ack.yml")]
+    assert names == ["ack", "ack check", "ack compatibility"]
+    assert workflow("ack-update.yml")[True]["workflow_run"]["workflows"] == ["ack"]
+    assert set(workflow("ack.yml")[True]) == {"workflow_call"}
