@@ -2,16 +2,15 @@
 # ack workflow runs on any change made to a pull-request and aims to verify
 # that is following our practices. Initial version is checking correct label
 # presence.
-name: ack
+name: ack compatibility
+# Compatibility interface for consumers outside this coordinated migration.
+# New callers use ack-check.yml plus ack-update.yml; this file has no event trigger.
 on:
-  issues:
-    types: [opened, reopened]
-  merge_group:
-  pull_request_target:
-    types: [opened, labeled, unlabeled, synchronize]
-  workflow_call: # allows reuse of this workflow from other devtools repos
+  workflow_call:
     secrets:
       BOT_PAT:
+        required: false
+      ANSIBUDDY_BOT_PAT:
         required: false
 
 permissions:
@@ -32,17 +31,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Dump GitHub context
-        run: |
-          cat <<'EOF_GITHUB_CONTEXT'
-          ${{ toJson(github) }}
-          EOF_GITHUB_CONTEXT
+        with:
+          # Read trusted configuration only, including for reusable-workflow callers.
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
 
       - uses: release-drafter/release-drafter/autolabeler@72967cdc98ddd3160f1fc3dff619de365e137dd0 # v7
 
       - name: Verify PR label action
-        if: github.event_name != 'merge_group'
+        if: github.event.pull_request != null
         uses: mheap/github-action-required-labels@23e10fde7e062233401931a0eece796cd9bf3177 # v5
         with:
           # minimum (not exactly): Renovate/Dependabot add labels like `dependencies` alongside chore
@@ -70,7 +67,7 @@ jobs:
       - name: Add issue or pull-request to 'devtools' project
         # Workaround for running this step only if BOT_PAT secret is found
         # also this action would not work on merge_group events.
-        if: env.BOT_PAT != null && github.event_name != 'merge_group'
+        if: env.BOT_PAT != null && (github.event.issue != null || github.event.pull_request != null)
         # Continuing on errors to avoid failures for duplicate content in the project board.
         # Occurs when PRs are created from draft on the board, which is standard behavior
         # from external orgs (e.g. from ansible-automation-platform org).
@@ -90,14 +87,16 @@ jobs:
         # do not use github.actor as this can be someone else than the PR author
         if: >
           env.BOT_PAT != null &&
-          github.event_name != 'merge_group' && (
+          github.event.pull_request != null &&
+          github.event.pull_request.user.type == 'Bot' && (
           github.event.pull_request.user.login == 'dependabot[bot]' ||
           github.event.pull_request.user.login == 'pre-commit-ci[bot]' ||
           github.event.pull_request.user.login == 'renovate[bot]'
           )
         run: |
           set -e
-          gh pr merge --auto --squash "$PR_URL" || echo "::warning::Failed to auto-merge PR $PR_URL"
+          gh pr merge --match-head-commit "$HEAD_SHA" --auto --squash "$PR_URL" || echo "::warning::Failed to auto-merge PR $PR_URL"
         env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ env.BOT_PAT }}

@@ -1,0 +1,226 @@
+---
+name: coverage
+on:
+  workflow_call:
+    inputs:
+      source-workflow:
+        description: Expected workflow file that produced the coverage run.
+        required: false
+        type: string
+        default: .github/workflows/tox.yml
+      artifact-pattern:
+        description: Coverage artifact names from the validated run.
+        required: false
+        type: string
+        default: logs.zip
+      check-name:
+        description: Optional existing required check name to publish on the source SHA.
+        required: false
+        type: string
+        default: ""
+    secrets:
+      CICD_ORG_SONAR_TOKEN_CICD_BOT:
+        required: true
+
+permissions:
+  actions: read
+  checks: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  finalize:
+    name: finalize
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Validate source run and resolve the current PR
+        id: resolve
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          EXPECTED_WORKFLOW: ${{ inputs.source-workflow }}
+        with:
+          script: |
+            const repo = context.repo;
+            const fullName = `${repo.owner}/${repo.repo}`;
+            const eventRun = context.payload.workflow_run;
+            if (!eventRun || !Number.isSafeInteger(eventRun.id)) throw new Error('Expected a workflow_run event.');
+            const {data: run} = await github.rest.actions.getWorkflowRun({...repo, run_id: eventRun.id});
+            if (run.repository?.full_name !== fullName || run.status !== 'completed' ||
+                run.conclusion !== 'success' || run.path?.split('@')[0] !== process.env.EXPECTED_WORKFLOW ||
+                !/^[0-9a-f]{40}$/i.test(run.head_sha || '')) {
+              throw new Error('Unexpected source workflow, repository, status, or SHA.');
+            }
+            if (['push', 'schedule', 'workflow_dispatch', 'release', 'merge_group'].includes(run.event)) {
+              if (run.head_repository?.full_name !== fullName) {
+                throw new Error('Non-PR analysis requires a source run from this repository.');
+              }
+              core.setOutput('ref', run.head_sha);
+              core.setOutput('branch', run.head_branch);
+            } else if (run.event === 'pull_request') {
+              if (!run.head_repository?.full_name || !run.head_branch) throw new Error('Missing head identity.');
+              const headOwner = run.head_repository.full_name.split('/')[0];
+              const candidates = await github.paginate(github.rest.pulls.list, {
+                ...repo, state: 'open', head: `${headOwner}:${run.head_branch}`, per_page: 100
+              });
+              const matches = candidates.filter(pr => pr.state === 'open' &&
+                pr.base.repo.full_name === fullName &&
+                pr.head.repo?.full_name === run.head_repository.full_name &&
+                pr.head.ref === run.head_branch && pr.head.sha === run.head_sha);
+              if (matches.length > 1) throw new Error('Ambiguous current PR identity.');
+              if (matches.length === 0) {
+                throw new Error('No current PR matches this source run.');
+              }
+              const {data: pr} = await github.rest.pulls.get({...repo, pull_number: matches[0].number});
+              if (pr.state !== 'open' || pr.base.repo.full_name !== fullName ||
+                  pr.head.repo?.full_name !== run.head_repository.full_name ||
+                  pr.head.ref !== run.head_branch || pr.head.sha !== run.head_sha) {
+                throw new Error('PR changed during coverage validation.');
+              }
+              core.setOutput('ref', `refs/pull/${pr.number}/head`);
+              core.setOutput('number', pr.number);
+              core.setOutput('head', pr.head.ref);
+              core.setOutput('base', pr.base.ref);
+            } else {
+              throw new Error('Unsupported source event for coverage analysis.');
+            }
+            core.setOutput('sha', run.head_sha);
+            core.setOutput('run-id', run.id);
+
+      - name: Create source-commit check
+        id: check
+        if: steps.resolve.outputs.sha != '' && inputs.check-name != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          CHECK_NAME: ${{ inputs.check-name }}
+          HEAD_SHA: ${{ steps.resolve.outputs.sha }}
+        with:
+          script: |
+            const {data: check} = await github.rest.checks.create({
+              ...context.repo, name: process.env.CHECK_NAME,
+              head_sha: process.env.HEAD_SHA, status: 'in_progress',
+              details_url: `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`
+            });
+            core.setOutput('id', check.id);
+
+      - name: Checkout trusted scanner configuration
+        if: steps.resolve.outputs.sha != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Stage trusted scanner settings
+        if: steps.resolve.outputs.sha != ''
+        env:
+          HEAD_SHA: ${{ steps.resolve.outputs.sha }}
+          PR_NUMBER: ${{ steps.resolve.outputs.number }}
+          PR_HEAD: ${{ steps.resolve.outputs.head }}
+          PR_BASE: ${{ steps.resolve.outputs.base }}
+          SOURCE_BRANCH: ${{ steps.resolve.outputs.branch }}
+        shell: python
+        run: |
+          import os
+          import re
+          from pathlib import Path
+
+          # Read settings only from the trusted default-branch checkout. Exclude scanner
+          # bootstrap/executable settings and never consume the PR's properties file.
+          allowed = re.compile(
+              r"^sonar\.(projectKey|organization|projectName|sources|tests|"
+              r"sourceEncoding|exclusions|inclusions|test\.(inclusions|exclusions)|"
+              r"coverage\.exclusions|python\.version|typescript\.tsconfigPath|"
+              r"cpd\.exclusions|issue\.ignore\.multicriteria(?:\.[\w.]+)?)$"
+          )
+          settings = []
+          source = Path('sonar-project.properties')
+          if source.is_file():
+              for line in source.read_text().splitlines():
+                  key, separator, value = line.partition('=')
+                  if separator and allowed.fullmatch(key.strip()) and not line.endswith(chr(92)):
+                      settings.append(f'{key.strip()}={value}')
+          owner, repo = os.environ['GITHUB_REPOSITORY'].split('/')
+          if not any(line.startswith('sonar.projectKey=') for line in settings):
+              settings.append(f'sonar.projectKey={owner}_{repo}')
+          if not any(line.startswith('sonar.organization=') for line in settings):
+              settings.append(f'sonar.organization={owner}')
+          reports = Path(os.environ['RUNNER_TEMP']) / 'sonar-coverage'
+          settings.extend([
+              'sonar.host.url=https://sonarcloud.io',
+              'sonar.sca.enabled=false',
+              f'sonar.python.coverage.reportPaths={reports}/**/coverage.xml',
+              f'sonar.javascript.lcov.reportPaths={reports}/**/lcov.info',
+              f'sonar.junit.reportPaths={reports}/**/junit/*test-results.xml',
+              f'sonar.scm.revision={os.environ["HEAD_SHA"]}',
+          ])
+          if os.environ.get('PR_NUMBER'):
+              settings.extend([
+                  f'sonar.pullrequest.key={os.environ["PR_NUMBER"]}',
+                  f'sonar.pullrequest.branch={os.environ["PR_HEAD"]}',
+                  f'sonar.pullrequest.base={os.environ["PR_BASE"]}',
+              ])
+          elif os.environ.get('SOURCE_BRANCH'):
+              settings.append(f'sonar.branch.name={os.environ["SOURCE_BRANCH"]}')
+          Path(os.environ['RUNNER_TEMP'], 'sonar-trusted.properties').write_text('\n'.join(settings) + '\n')
+
+      - name: Checkout validated analysis revision
+        if: steps.resolve.outputs.sha != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ steps.resolve.outputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+          allow-unsafe-pr-checkout: true # Analyze source as data; never execute its tooling.
+
+      - name: Verify the checked-out revision
+        if: steps.resolve.outputs.sha != ''
+        env:
+          HEAD_SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          rm -rf .scannerwork
+
+      # Artifacts are data, never PR identity or executable configuration.
+      # Keep them outside the checkout so they cannot overwrite source/config.
+      - name: Download coverage from the validated run
+        if: steps.resolve.outputs.sha != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          pattern: ${{ inputs.artifact-pattern }}
+          path: ${{ runner.temp }}/sonar-coverage
+          run-id: ${{ steps.resolve.outputs.run-id }}
+          github-token: ${{ github.token }}
+
+      - name: Check for coverage reports
+        if: steps.resolve.outputs.sha != ''
+        env:
+          REPORTS: ${{ runner.temp }}/sonar-coverage
+        run: |
+          if ! find "$REPORTS" -type f \( -name coverage.xml -o -name lcov.info \) -print -quit | grep -q .; then
+            echo "::error::No coverage reports found in the validated run."
+            exit 1
+          fi
+
+      - name: SonarCloud scan
+        if: steps.resolve.outputs.sha != ''
+        uses: SonarSource/sonarqube-scan-action@d209202bc7d53ff1cc128f7f907dac145c9d6ae9 # v8
+        env:
+          SONAR_TOKEN: ${{ secrets.CICD_ORG_SONAR_TOKEN_CICD_BOT }}
+        with:
+          args: >-
+            -Dproject.settings=${{ runner.temp }}/sonar-trusted.properties
+            -Dsonar.host.url=https://sonarcloud.io
+            -Dsonar.sca.enabled=false
+
+      - name: Complete source-commit check
+        if: always() && steps.check.outputs.id != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          CHECK_ID: ${{ steps.check.outputs.id }}
+          CONCLUSION: ${{ job.status }}
+        with:
+          script: |
+            await github.rest.checks.update({
+              ...context.repo, check_run_id: Number(process.env.CHECK_ID),
+              status: 'completed', conclusion: process.env.CONCLUSION,
+              output: {title: 'SonarCloud analysis', summary: `Analysis ${process.env.CONCLUSION}.`}
+            });

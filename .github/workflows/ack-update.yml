@@ -1,0 +1,180 @@
+---
+name: ack update
+on:
+  workflow_run:
+    workflows: [ack]
+    types: [completed]
+  issues:
+    types: [opened, reopened]
+  workflow_call:
+    inputs:
+      source-workflow:
+        description: Expected ACK workflow file in the caller repository.
+        type: string
+        default: .github/workflows/ack.yml
+        required: false
+      extra-label-rules:
+        description: Trusted JSON autolabel rules with label/title/body/branch fields.
+        type: string
+        default: "[]"
+        required: false
+    secrets:
+      BOT_PAT:
+        required: false
+      ANSIBUDDY_BOT_PAT:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    if: >-
+      github.event_name == 'issues' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    environment:
+      name: ack
+      deployment: false
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      # No checkout, artifacts, cache restore, or PR-supplied executable code.
+      - name: Validate source run and label the current PR
+        id: resolve
+        if: github.event_name == 'workflow_run'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          EXPECTED_WORKFLOW: ${{ inputs.source-workflow || '.github/workflows/ack-pr.yml' }}
+          EXTRA_LABEL_RULES: ${{ inputs.extra-label-rules || '[]' }}
+          HAS_BOT_TOKEN: ${{ secrets.BOT_PAT != '' || secrets.ANSIBUDDY_BOT_PAT != '' }}
+        with:
+          script: |
+            const repo = context.repo;
+            const fullName = `${repo.owner}/${repo.repo}`;
+            const eventRun = context.payload.workflow_run;
+            if (!eventRun || !Number.isSafeInteger(eventRun.id)) throw new Error('Missing workflow run ID.');
+            const {data: run} = await github.rest.actions.getWorkflowRun({...repo, run_id: eventRun.id});
+            if (run.repository?.full_name !== fullName || run.status !== 'completed' ||
+                run.conclusion !== 'success' ||
+                !/^[0-9a-f]{40}$/i.test(run.head_sha || '')) {
+              throw new Error('Invalid workflow run identity, status, or SHA.');
+            }
+            if (run.event !== 'pull_request' || run.path?.split('@')[0] !== process.env.EXPECTED_WORKFLOW) {
+              throw new Error('Unexpected source workflow or event.');
+            }
+            if (!run.head_repository?.full_name || !run.head_branch) throw new Error('Missing head identity.');
+            const headOwner = run.head_repository.full_name.split('/')[0];
+            const candidates = await github.paginate(github.rest.pulls.list, {
+              ...repo, state: 'open', head: `${headOwner}:${run.head_branch}`, per_page: 100
+            });
+            const matches = candidates.filter(pr => pr.state === 'open' &&
+              pr.base.repo.full_name === fullName &&
+              pr.head.repo?.full_name === run.head_repository.full_name &&
+              pr.head.ref === run.head_branch && pr.head.sha === run.head_sha);
+            if (matches.length !== 1) {
+              core.notice('No unique current PR matches this run; skipping stale, closed, or ambiguous PRs.');
+              return;
+            }
+            // Fetch again so decisions never use PR metadata supplied in an artifact.
+            const {data: pr} = await github.rest.pulls.get({...repo, pull_number: matches[0].number});
+            if (pr.state !== 'open' || pr.base.repo.full_name !== fullName ||
+                pr.head.repo?.full_name !== run.head_repository.full_name ||
+                pr.head.ref !== run.head_branch || pr.head.sha !== run.head_sha) {
+              core.notice('PR changed during validation; skipping this run.');
+              return;
+            }
+            const required = new Set(['breaking', 'chore', 'feat', 'fix']);
+            function inferLabels(pr) {
+              const title = pr.title || '';
+              const labels = [];
+              if (/^(?:\[[^\]]+\]\s*)*[a-z]+(\([^)]+\))?!:/i.test(title) ||
+                  /^BREAKING CHANGE: /im.test(pr.body || '')) labels.push('breaking');
+              if (/^(?:\[[^\]]+\]\s*)*feat(\([^)]+\))?:/i.test(title)) labels.push('feat');
+              if (/^(?:\[[^\]]+\]\s*)*fix(\([^)]+\))?:/i.test(title)) labels.push('fix');
+              if (/^(?:\[[^\]]+\]\s*)*(chore|build|ci|test|style)(\([^)]+\))?:/i.test(title) ||
+                  /pre-commit autoupdate/i.test(title)) labels.push('chore');
+              return labels;
+            }
+            const labels = inferLabels(pr);
+            const rawRules = process.env.EXTRA_LABEL_RULES || '[]';
+            if (rawRules.length > 65536) throw new Error('Extra label rules exceed size limit.');
+            const rules = JSON.parse(rawRules);
+            if (!Array.isArray(rules)) throw new Error('Extra label rules must be an array.');
+            if (rules.length > 20) throw new Error('At most 20 extra label rules are allowed.');
+            let patternCount = 0;
+            for (const rule of rules) {
+              if (!rule || typeof rule.label !== 'string' || !rule.label || rule.label.length > 50) {
+                throw new Error('Invalid extra label name.');
+              }
+              for (const field of ['title', 'body', 'branch']) {
+                if (rule[field] === undefined) continue;
+                if (!Array.isArray(rule[field])) throw new Error('Rule patterns must be arrays.');
+                for (const pattern of rule[field]) {
+                  if (typeof pattern !== 'string' || pattern.length > 256 || ++patternCount > 60) {
+                    throw new Error('Extra label patterns exceed type, size, or count limits.');
+                  }
+                }
+              }
+            }
+            // Fixed synchronous code, with patterns/content passed only as data.
+            // Bound the whole regex evaluation, including catastrophic backtracking.
+            const extraLabels = require('node:vm').runInNewContext(`
+              rules.filter(rule => ['title', 'body', 'branch'].some(field =>
+                (rule[field] || []).some(pattern => new RegExp(pattern, 'im').test(text[field]))
+              )).map(rule => rule.label)
+            `, {rules, text: {title: pr.title || '', body: pr.body || '', branch: pr.head.ref}}, {timeout: 100});
+            labels.push(...extraLabels);
+            const missing = [...new Set(labels)].filter(label => !pr.labels.some(current => current.name === label));
+            if (missing.length) await github.rest.issues.addLabels({...repo, issue_number: pr.number, labels: missing});
+            const classified = pr.labels.some(label => required.has(label.name)) || labels.some(label => required.has(label));
+            core.setOutput('content-id', pr.node_id);
+            core.setOutput('number', pr.number);
+            core.setOutput('head-sha', pr.head.sha);
+            core.setOutput('eligible-bot', classified && pr.user.type === 'Bot' &&
+              ['dependabot[bot]', 'pre-commit-ci[bot]', 'renovate[bot]'].includes(pr.user.login));
+            core.setOutput('has-bot-token', process.env.HAS_BOT_TOKEN === 'true');
+
+      - name: Resolve issue for project enrollment
+        id: issue
+        if: github.event_name == 'issues'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            // The direct issues event is GitHub-issued metadata for this repository.
+            core.setOutput('content-id', context.payload.issue.node_id);
+
+      - name: Add issue or PR to the DevTools project
+        if: >-
+          (steps.resolve.outputs.content-id != '' || steps.issue.outputs.content-id != '') &&
+          (steps.resolve.outputs.has-bot-token == 'true' || github.event_name == 'issues')
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          CONTENT_ID: ${{ steps.resolve.outputs.content-id || steps.issue.outputs.content-id }}
+          HAS_BOT_TOKEN: ${{ secrets.BOT_PAT != '' || secrets.ANSIBUDDY_BOT_PAT != '' }}
+        with:
+          github-token: ${{ secrets.BOT_PAT || secrets.ANSIBUDDY_BOT_PAT || github.token }}
+          script: |
+            if (process.env.HAS_BOT_TOKEN !== 'true') return;
+            const data = await github.graphql(`query {
+              organization(login: "ansible") { projectV2(number: 86) { id } }
+            }`);
+            await github.graphql(`mutation($project: ID!, $content: ID!) {
+              addProjectV2ItemById(input: {projectId: $project, contentId: $content}) { item { id } }
+            }`, {project: data.organization.projectV2.id, content: process.env.CONTENT_ID});
+
+      - name: Enable auto-merge for supported bots
+        if: >-
+          github.event.workflow_run.conclusion == 'success' &&
+          steps.resolve.outputs.has-bot-token == 'true' && steps.resolve.outputs.eligible-bot == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.BOT_PAT || secrets.ANSIBUDDY_BOT_PAT }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.resolve.outputs.number }}
+          HEAD_SHA: ${{ steps.resolve.outputs.head-sha }}
+        run: gh pr merge --repo "$REPOSITORY" "$PR_NUMBER" --match-head-commit "$HEAD_SHA" --auto --squash
