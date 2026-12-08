@@ -147,7 +147,6 @@ jobs:
           settings.extend([
               'sonar.host.url=https://sonarcloud.io',
               'sonar.sca.enabled=false',
-              f'sonar.python.coverage.reportPaths={reports}/**/coverage.xml',
               f'sonar.javascript.lcov.reportPaths={reports}/**/lcov.info',
               f'sonar.junit.reportPaths={reports}/**/junit/*test-results.xml',
               f'sonar.scm.revision={os.environ["HEAD_SHA"]}',
@@ -194,11 +193,34 @@ jobs:
         if: steps.resolve.outputs.sha != ''
         env:
           REPORTS: ${{ runner.temp }}/sonar-coverage
+        shell: python
         run: |
-          if ! find "$REPORTS" -type f \( -name coverage.xml -o -name lcov.info \) -print -quit | grep -q .; then
-            echo "::error::No coverage reports found in the validated run."
-            exit 1
-          fi
+          import os
+          from pathlib import Path
+
+          reports = Path(os.environ['REPORTS']).resolve(strict=True)
+          python_reports = []
+          found = False
+          for candidate in sorted(reports.rglob('*')):
+              if candidate.name not in {'coverage.xml', 'lcov.info'} or not candidate.is_file():
+                  continue
+              report = candidate.resolve(strict=True)
+              if not report.is_relative_to(reports):
+                  raise ValueError('Coverage report escapes the artifact directory.')
+              if any(char in str(report) for char in ',\r\n' + chr(92)):
+                  raise ValueError('Coverage report path cannot be represented safely.')
+              found = True
+              if candidate.name == 'coverage.xml':
+                  python_reports.append(str(report))
+          if not found:
+              raise ValueError('No coverage reports found in the validated run.')
+          # Python expands globs only under projectBaseDir, but accepts existing
+          # absolute filenames via its fallback. Keep artifacts outside checkout
+          # and enumerate exact paths after download instead of an external glob.
+          if python_reports:
+              settings = Path(os.environ['RUNNER_TEMP'], 'sonar-trusted.properties')
+              with settings.open('a') as stream:
+                  stream.write('sonar.python.coverage.reportPaths=' + ','.join(python_reports) + '\n')
 
       - name: SonarCloud scan
         if: steps.resolve.outputs.sha != ''

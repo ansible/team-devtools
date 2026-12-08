@@ -451,3 +451,53 @@ def test_only_direct_ack_entry_has_the_listener_display_name() -> None:
     assert names == ["ack", "ack check", "ack compatibility"]
     assert workflow("ack-update.yml")[True]["workflow_run"]["workflows"] == ["ack"]
     assert set(workflow("ack.yml")[True]) == {"workflow_call"}
+
+
+@pytest.mark.parametrize("nested", (False, True))
+def test_external_python_report_paths_are_concrete(
+    tmp_path: Path, *, nested: bool
+) -> None:
+    source = next(
+        step["run"]
+        for step in workflow("coverage.yml")["jobs"]["finalize"]["steps"]
+        if step["name"] == "Check for coverage reports"
+    )
+    reports = tmp_path / "sonar-coverage"
+    report = (
+        reports / "artifact" / "nested" / "coverage.xml"
+        if nested
+        else reports / "coverage.xml"
+    )
+    report.parent.mkdir(parents=True)
+    report.write_text("<coverage/>")
+    settings = tmp_path / "sonar-trusted.properties"
+    settings.write_text("sonar.sources=src/\n")
+    env = {**os.environ, "REPORTS": str(reports), "RUNNER_TEMP": str(tmp_path)}
+    subprocess.run([sys.executable, "-c", source], env=env, check=True)
+    properties = settings.read_text()
+    assert f"sonar.python.coverage.reportPaths={report}\n" in properties
+    assert "**" not in properties
+    assert report.is_file()
+
+
+@pytest.mark.parametrize("unsafe", ("symlink", "newline", "comma"))
+def test_external_report_paths_reject_unsafe_data(tmp_path: Path, unsafe: str) -> None:
+    source = next(
+        step["run"]
+        for step in workflow("coverage.yml")["jobs"]["finalize"]["steps"]
+        if step["name"] == "Check for coverage reports"
+    )
+    reports = tmp_path / "sonar-coverage"
+    reports.mkdir()
+    if unsafe == "symlink":
+        outside = tmp_path / "outside.xml"
+        outside.write_text("<coverage/>")
+        (reports / "coverage.xml").symlink_to(outside)
+    else:
+        parent = reports / ("bad\nproperty=x" if unsafe == "newline" else "bad,path")
+        parent.mkdir()
+        (parent / "coverage.xml").write_text("<coverage/>")
+    env = {**os.environ, "REPORTS": str(reports), "RUNNER_TEMP": str(tmp_path)}
+    result = subprocess.run([sys.executable, "-c", source], env=env, check=False)
+    assert result.returncode != 0
+    assert not (tmp_path / "sonar-trusted.properties").exists()
