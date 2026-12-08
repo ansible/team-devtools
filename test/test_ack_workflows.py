@@ -86,6 +86,19 @@ def execute(source: str, data: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
+def test_ack_pr_accepts_docs_conventional_commit_title(data: dict[str, Any]) -> None:
+    """A docs conventional title maps to the existing maintenance classification."""
+    steps = workflow("ack-pr.yml")["jobs"]["ack"]["steps"]
+    source = next(
+        step["with"]["script"] for step in steps if "script" in step.get("with", {})
+    )
+    data["payload"] = {"pull_request": {"number": 4}}
+    data["pr"]["title"] = "docs: explain conventional commit titles"
+    result = execute(source, data)
+    assert "error" not in result
+    assert "failure" not in result
+
+
 def test_fork_labels_and_optional_bot_token(data: dict[str, Any]) -> None:
     data["pr"]["user"] = {"login": "dependabot[bot]", "type": "Bot"}
     data["env"]["HAS_BOT_TOKEN"] = "true"  # noqa: S105 - presence flag, not a credential
