@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   bootstrap:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment: ack
     strategy:
       fail-fast: false
@@ -32,7 +32,7 @@ jobs:
           token: ${{ secrets.BOT_PAT }}
 
       - name: Import GPG Key
-        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7
+        uses: crazy-max/ghaction-import-gpg@a5df6135843fedd691afbe38f541d68ee155b7fb # v7
         with:
           gpg_private_key: ${{ secrets.BOT_GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.BOT_GPG_PASSPHRASE }}

@@ -31,7 +31,7 @@ permissions:
 jobs:
   finalize:
     name: finalize
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Validate source run and resolve the current PR
         id: resolve
@@ -183,7 +183,7 @@ jobs:
       # Keep them outside the checkout so they cannot overwrite source/config.
       - name: Download coverage from the validated run
         if: steps.resolve.outputs.sha != ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: ${{ inputs.artifact-pattern }}
           path: ${{ runner.temp }}/sonar-coverage
