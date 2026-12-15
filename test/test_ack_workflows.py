@@ -487,17 +487,23 @@ def test_external_report_paths_reject_unsafe_data(tmp_path: Path, unsafe: str) -
         for step in workflow("coverage.yml")["jobs"]["finalize"]["steps"]
         if step["name"] == "Check for coverage reports"
     )
-    reports = tmp_path / "sonar-coverage"
-    reports.mkdir()
-    if unsafe == "symlink":
-        outside = tmp_path / "outside.xml"
-        outside.write_text("<coverage/>")
-        (reports / "coverage.xml").symlink_to(outside)
-    else:
-        parent = reports / ("bad\nproperty=x" if unsafe == "newline" else "bad,path")
-        parent.mkdir()
-        (parent / "coverage.xml").write_text("<coverage/>")
-    env = {**os.environ, "REPORTS": str(reports), "RUNNER_TEMP": str(tmp_path)}
-    result = subprocess.run([sys.executable, "-c", source], env=env, check=False)
-    assert result.returncode != 0
-    assert not (tmp_path / "sonar-trusted.properties").exists()
+    # Remove malicious filenames even when assertions fail: CI uploads tmp_path.
+    try:
+        reports = tmp_path / "sonar-coverage"
+        reports.mkdir()
+        if unsafe == "symlink":
+            outside = tmp_path / "outside.xml"
+            outside.write_text("<coverage/>")
+            (reports / "coverage.xml").symlink_to(outside)
+        else:
+            parent = reports / (
+                "bad\nproperty=x" if unsafe == "newline" else "bad,path"
+            )
+            parent.mkdir()
+            (parent / "coverage.xml").write_text("<coverage/>")
+        env = {**os.environ, "REPORTS": str(reports), "RUNNER_TEMP": str(tmp_path)}
+        result = subprocess.run([sys.executable, "-c", source], env=env, check=False)
+        assert result.returncode != 0
+        assert not (tmp_path / "sonar-trusted.properties").exists()
+    finally:
+        shutil.rmtree(tmp_path / "sonar-coverage", ignore_errors=True)
