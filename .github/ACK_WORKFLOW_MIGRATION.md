@@ -166,6 +166,8 @@ trusted follower enumerates Python coverage files and passes concrete absolute
 filenames to the sensor, whose absolute-file fallback accepts existing files.
 An absolute wildcard cannot use that fallback. Report paths must remain inside
 the artifact directory and must not contain property/list separators.
-Unit checks establish path generation and rejection behavior. A real scan that
-imports Python coverage is still required before re-pinning consumers and
-closing the associated rollout acceptance gate.
+Unit checks establish path generation and rejection behavior. A live
+[scan](https://github.com/ansible/team-devtools/actions/runs/49475241280)
+imported external Python reports for PR #555 and published 42.7% coverage
+across 462 lines to cover. Consumers must re-pin after the shared fix merges.
+The temporary manual smoke job was removed after recording the evidence.

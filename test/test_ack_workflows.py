@@ -462,22 +462,25 @@ def test_external_python_report_paths_are_concrete(
         for step in workflow("coverage.yml")["jobs"]["finalize"]["steps"]
         if step["name"] == "Check for coverage reports"
     )
-    reports = tmp_path / "sonar-coverage"
-    report = (
-        reports / "artifact" / "nested" / "coverage.xml"
-        if nested
-        else reports / "coverage.xml"
-    )
-    report.parent.mkdir(parents=True)
-    report.write_text("<coverage/>")
-    settings = tmp_path / "sonar-trusted.properties"
-    settings.write_text("sonar.sources=src/\n")
-    env = {**os.environ, "REPORTS": str(reports), "RUNNER_TEMP": str(tmp_path)}
-    subprocess.run([sys.executable, "-c", source], env=env, check=True)
-    properties = settings.read_text()
-    assert f"sonar.python.coverage.reportPaths={report}\n" in properties
-    assert "**" not in properties
-    assert report.is_file()
+    try:
+        reports = tmp_path / "sonar-coverage"
+        report = (
+            reports / "artifact" / "nested" / "coverage.xml"
+            if nested
+            else reports / "coverage.xml"
+        )
+        report.parent.mkdir(parents=True)
+        report.write_text("<coverage/>")
+        settings = tmp_path / "sonar-trusted.properties"
+        settings.write_text("sonar.sources=src/\n")
+        env = {**os.environ, "REPORTS": str(reports), "RUNNER_TEMP": str(tmp_path)}
+        subprocess.run([sys.executable, "-c", source], env=env, check=True)
+        properties = settings.read_text()
+        assert f"sonar.python.coverage.reportPaths={report}\n" in properties
+        assert "**" not in properties
+        assert report.is_file()
+    finally:
+        shutil.rmtree(tmp_path / "sonar-coverage", ignore_errors=True)
 
 
 @pytest.mark.parametrize("unsafe", ("symlink", "newline", "comma"))
