@@ -2,10 +2,10 @@
 version: 1
 defaults:
   inference:
-    auth: vertex-wif
+    auth: ${FULLSEND_INFERENCE_AUTH}
   config:
     inference:
-      region: us-east5
+      region: ${FULLSEND_GCP_REGION}
     kill_switch: true
     runtime: pi
     roles: [coder, review]
@@ -24,7 +24,8 @@ defaults:
       - name: code
         source:
           https://raw.githubusercontent.com/fullsend-ai/agents/2bef15b529fdc7278c4c54333c5073bb4b650675/harness/code.yaml#sha256=2a6eae4f1d0090bb72897b0376ec3e26a8df4fff7ed247de1fe015f2f26b94fe
-        enabled: false
+        enabled: ${FULLSEND_CODER_ENABLED}
+        model: "${FULLSEND_CODER_MODEL}"
         effort: medium
         harness:
           timeout_minutes: 30
@@ -35,7 +36,8 @@ defaults:
       - name: review
         source:
           https://raw.githubusercontent.com/fullsend-ai/agents/2bef15b529fdc7278c4c54333c5073bb4b650675/harness/review.yaml#sha256=2504027fd2f61d68d3c208027f96b28a96456a2e24a295724a6840ad0b587653
-        enabled: false
+        enabled: ${FULLSEND_REVIEW_ENABLED}
+        model: "${FULLSEND_REVIEW_MODEL}"
         effort: medium
       - name: triage
         effort: low
@@ -54,7 +56,6 @@ github:
       config:
         agents:
           - name: review
-            enabled: false
             harness:
               post_script: scripts/advisory.sh
               allow_runtime_fetch: false
