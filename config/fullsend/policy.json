@@ -1,5 +1,5 @@
 {
-  "paused": true,
+  "paused": false,
   "repositories": {
     "ansible/ansible-navigator": {
       "code": false,
@@ -8,10 +8,10 @@
       "review": false
     },
     "ansible/vscode-ansible": {
-      "code": false,
-      "fork_comments": false,
+      "code": true,
+      "fork_comments": true,
       "id": 325286676,
-      "review": false
+      "review": true
     }
   },
   "version": 1
