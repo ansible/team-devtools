@@ -1,0 +1,118 @@
+---
+name: Authorize Fullsend commands
+on:
+  workflow_call:
+    outputs:
+      mode:
+        description: "code, review, fork-comment or empty when denied"
+        value: ${{ jobs.authorize.outputs.mode }}
+      head_sha:
+        description: Pull request commit checked for this review
+        value: ${{ jobs.authorize.outputs.head_sha }}
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  authorize:
+    if: >-
+      github.event_name == 'issue_comment' &&
+      github.event.action == 'created' &&
+      github.run_attempt == 1 &&
+      github.event.comment.user.type == 'User' &&
+      vars.FULLSEND_PILOT_ENABLED == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event.comment.body == '/fs-code' || github.event.comment.body == '/fs-review')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      mode: ${{ steps.check.outputs.mode }}
+      head_sha: ${{ steps.check.outputs.head_sha }}
+    steps:
+      - name: Check current policy, caller and target
+        id: check
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          ENABLED: ${{ vars.FULLSEND_PILOT_ENABLED }}
+          CODE_ENABLED: ${{ vars.FULLSEND_CODER_ENABLED }}
+          REVIEW_ENABLED: ${{ vars.FULLSEND_REVIEW_ENABLED }}
+          CODE_MODEL: ${{ vars.CODE_FULLSEND_MODEL }}
+          REVIEW_MODEL: ${{ vars.REVIEW_FULLSEND_MODEL }}
+          REGION: ${{ vars.FULLSEND_GCP_REGION }}
+        with:
+          script: |
+            const { repository, issue, comment, sender, action } = context.payload;
+            const env = process.env;
+            if (context.eventName !== 'issue_comment' || action !== 'created' ||
+                env.GITHUB_RUN_ATTEMPT !== '1' || env.GITHUB_REF !== 'refs/heads/main' ||
+                repository.default_branch !== 'main' || repository.private !== false ||
+                repository.full_name !== env.GITHUB_REPOSITORY ||
+                String(repository.id) !== env.GITHUB_REPOSITORY_ID ||
+                env.ENABLED !== 'true' || issue.state !== 'open') return;
+
+            const review = Boolean(issue.pull_request);
+            const role = review ? 'review' : 'code';
+            if (comment.body !== '/fs-' + role || sender.type !== 'User' ||
+                sender.id !== comment.user.id || comment.user.type !== 'User' ||
+                sender.login !== env.GITHUB_ACTOR || String(sender.id) !== env.GITHUB_ACTOR_ID ||
+                comment.created_at !== comment.updated_at) return;
+
+            const model = review ? env.REVIEW_MODEL : env.CODE_MODEL;
+            if ((review ? env.REVIEW_ENABLED : env.CODE_ENABLED) !== 'true' ||
+                !/^(anthropic-vertex|google-vertex)\/[A-Za-z0-9][A-Za-z0-9._@-]*$/.test(model) ||
+                !/^(global|[a-z]+-[a-z]+[0-9]+)$/.test(env.REGION)) return;
+
+            // Pin executable code in callers. Only the policy is read from current main.
+            const fleet = { owner: 'ansible', repo: 'team-devtools' };
+            const tip = async () => (await github.rest.git.getRef({
+              ...fleet, ref: 'heads/main', headers: { 'cache-control': 'no-cache' }
+            })).data.object.sha;
+            const revision = await tip();
+            if (!/^[0-9a-f]{40}$/.test(revision)) return;
+            const { data: file } = await github.rest.repos.getContent({
+              ...fleet, path: 'config/fullsend/policy.json', ref: revision
+            });
+            if (file.type !== 'file' || file.encoding !== 'base64') return;
+            const policy = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'));
+            const rule = policy.repositories?.[repository.full_name];
+            if (policy.version !== 1 || policy.paused !== false ||
+                rule?.id !== repository.id || rule[role] !== true) return;
+
+            const repo = context.repo;
+            const { data: access } = await github.rest.repos.getCollaboratorPermissionLevel({
+              ...repo, username: sender.login
+            });
+            if (!['maintain', 'admin'].includes(access.role_name) ||
+                access.user?.id !== sender.id) return;
+
+            const { data: live } = await github.rest.issues.getComment({
+              ...repo, comment_id: comment.id
+            });
+            if (live.user.id !== sender.id || live.body !== comment.body ||
+                live.updated_at !== comment.updated_at || live.issue_url !== issue.url) return;
+
+            let mode = role;
+            let sha;
+            if (review) {
+              const { data: pr } = await github.rest.pulls.get({
+                ...repo, pull_number: issue.number
+              });
+              if (pr.state !== 'open' || pr.base.repo.id !== repository.id ||
+                  pr.base.ref !== repository.default_branch || !pr.head.repo ||
+                  !/^[0-9a-f]{40}$/.test(pr.head.sha)) return;
+              if (pr.head.repo.id !== repository.id) {
+                if (rule.fork_comments !== true || pr.head.repo.fork !== true ||
+                    pr.head.repo.private !== false) return;
+                mode = 'fork-comment';
+              }
+              sha = pr.head.sha;
+            } else {
+              const { data: current } = await github.rest.issues.get({
+                ...repo, issue_number: issue.number
+              });
+              if (current.state !== 'open' || current.pull_request) return;
+            }
+            if (await tip() !== revision) return;
+            if (sha) core.setOutput('head_sha', sha);
+            core.setOutput('mode', mode);

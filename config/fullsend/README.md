@@ -36,3 +36,34 @@ python3 config/fullsend/render.py > "$manifest" && (
 )
 rm -f "$manifest"
 ```
+
+## Authorize commands
+
+Call [Fullsend authorization](../../.github/workflows/fullsend-authorize.yml)
+from an `issue_comment` workflow on the caller's default branch. Pin the
+reusable workflow to a reviewed commit SHA. It needs read access to contents,
+issues and pull requests. It never checks out a PR or starts an agent.
+
+The workflow reads [policy.json](policy.json) from the current `main` commit
+of `ansible/team-devtools` on each eligible command. Set `paused` to `true` to
+stop new authorizations across the fleet. Each repository is matched by name
+and numeric ID. Its `code` and `review` switches control each role independently.
+If the policy cannot be read or the branch moves during authorization, the
+caller must skip dispatch. Changing policy does not cancel running jobs.
+
+The caller must enable `FULLSEND_PILOT_ENABLED` and set `FULLSEND_GCP_REGION`.
+The following variables belong to the calling repository. Fullsend gives
+the role's model variable precedence over the rendered manifest model.
+
+| Command | Target | Local switch | Local model | Allowed mode |
+| --- | --- | --- | --- | --- |
+| `/fs-code` | Open issue | `FULLSEND_CODER_ENABLED` | `CODE_FULLSEND_MODEL` | `code` |
+| `/fs-review` | Open PR targeting main | `FULLSEND_REVIEW_ENABLED` | `REVIEW_FULLSEND_MODEL` | `review` or `fork-comment` |
+
+Only a maintainer or admin can request a run with a new, exact command.
+Require a successful job and an exact `mode` match before dispatch. Skip
+empty or unknown modes. Recheck `head_sha` before publishing a review.
+
+Fork reviews also require `fork_comments`. Only route `fork-comment` to a
+comment-only publisher that cannot approve or request changes. Skip this
+mode if no such publisher is available. Never run fork code with privileges.
