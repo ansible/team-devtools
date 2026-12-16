@@ -21,7 +21,7 @@ jobs:
       github.event.action == 'created' &&
       github.run_attempt == 1 &&
       github.event.comment.user.type == 'User' &&
-      vars.FULLSEND_PILOT_ENABLED == 'true' &&
+      vars.FULLSEND_ENABLED == 'true' &&
       github.ref == 'refs/heads/main' &&
       (github.event.comment.body == '/fs-code' || github.event.comment.body == '/fs-review')
     runs-on: ubuntu-24.04
@@ -34,7 +34,7 @@ jobs:
         id: check
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
-          ENABLED: ${{ vars.FULLSEND_PILOT_ENABLED }}
+          ENABLED: ${{ vars.FULLSEND_ENABLED }}
           CODE_ENABLED: ${{ vars.FULLSEND_CODER_ENABLED }}
           REVIEW_ENABLED: ${{ vars.FULLSEND_REVIEW_ENABLED }}
           CODE_MODEL: ${{ vars.CODE_FULLSEND_MODEL }}

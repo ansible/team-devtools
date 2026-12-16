@@ -51,7 +51,7 @@ and numeric ID. Its `code` and `review` switches control each role independently
 If the policy cannot be read or the branch moves during authorization, the
 caller must skip dispatch. Changing policy does not cancel running jobs.
 
-The caller must enable `FULLSEND_PILOT_ENABLED` and set `FULLSEND_GCP_REGION`.
+The caller must enable `FULLSEND_ENABLED` and set `FULLSEND_GCP_REGION`.
 The following variables belong to the calling repository. Fullsend gives
 the role's model variable precedence over the rendered manifest model.
 

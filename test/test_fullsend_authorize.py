@@ -42,11 +42,12 @@ def test_authorization() -> None:
     assert set(workflow["jobs"]) == {"authorize"}
     job = workflow["jobs"]["authorize"]
     assert "permissions" not in job
+    assert "vars.FULLSEND_ENABLED == 'true'" in job["if"]
     (step,) = job["steps"]
     assert step["uses"].startswith("actions/github-script@")
     assert set(job["outputs"]) == {"mode", "head_sha"}
     bindings = {
-        "ENABLED": "FULLSEND_PILOT_ENABLED",
+        "ENABLED": "FULLSEND_ENABLED",
         "CODE_ENABLED": "FULLSEND_CODER_ENABLED",
         "REVIEW_ENABLED": "FULLSEND_REVIEW_ENABLED",
         "CODE_MODEL": "CODE_FULLSEND_MODEL",
