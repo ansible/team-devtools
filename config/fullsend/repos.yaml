@@ -1,5 +1,5 @@
 ---
-# Staged inventory only. All roles remain off until each repository is adopted.
+# DevTools repositories inherit disabled agents until maintainers enable them.
 version: 1
 defaults:
   inference:
