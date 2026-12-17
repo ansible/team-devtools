@@ -25,12 +25,22 @@ def test_render(
     for key, value in VALUES.items():
         monkeypatch.setenv(key, value)
     runpy.run_path(str(RENDER), run_name="__main__")
-    defaults = yaml.safe_load(capsys.readouterr().out)["defaults"]
+    manifest = yaml.safe_load(capsys.readouterr().out)
+    defaults = manifest["defaults"]
+    vscode = next(
+        repo
+        for repo in manifest["github"]["repos"]
+        if repo["name"] == "ansible/vscode-ansible"
+    )
+    fix = next(agent for agent in vscode["config"]["agents"] if agent["name"] == "fix")
+    assert fix["enabled"] is True
+    assert "/harness/fix.yaml#sha256=" in fix["source"]
     assert defaults["inference"]["auth"] == VALUES["FULLSEND_INFERENCE_AUTH"]
     config = defaults["config"]
     assert config["kill_switch"] is True
     assert config["inference"]["region"] == VALUES["FULLSEND_GCP_REGION"]
     agents = {agent["name"]: agent for agent in config["agents"]}
+    assert agents["fix"]["enabled"] is False
     assert agents["code"]["enabled"] is False
     assert agents["review"]["enabled"] is True
     assert agents["code"]["model"] == VALUES["FULLSEND_CODER_MODEL"]
