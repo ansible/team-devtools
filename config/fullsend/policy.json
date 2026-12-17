@@ -1,0 +1,20 @@
+{
+  "paused": false,
+  "repositories": {
+    "ansible/ansible-navigator": {
+      "code": false,
+      "fix": false,
+      "fork_comments": false,
+      "id": 320052445,
+      "review": false
+    },
+    "ansible/vscode-ansible": {
+      "code": true,
+      "fix": true,
+      "fork_comments": true,
+      "id": 325286676,
+      "review": true
+    }
+  },
+  "version": 1
+}

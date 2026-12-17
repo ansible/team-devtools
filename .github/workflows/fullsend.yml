@@ -1,0 +1,23 @@
+---
+name: Validate Fullsend fleet configuration
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Render the fleet manifest
+        env:
+          FULLSEND_GCP_REGION: ${{ vars.FULLSEND_GCP_REGION }}
+          FULLSEND_INFERENCE_AUTH: ${{ vars.FULLSEND_INFERENCE_AUTH }}
+          FULLSEND_CODER_MODEL: ${{ vars.FULLSEND_CODER_MODEL }}
+          FULLSEND_REVIEW_MODEL: ${{ vars.FULLSEND_REVIEW_MODEL }}
+          FULLSEND_CODER_ENABLED: ${{ vars.FULLSEND_CODER_ENABLED }}
+          FULLSEND_REVIEW_ENABLED: ${{ vars.FULLSEND_REVIEW_ENABLED }}
+        run: python3 config/fullsend/render.py > "$RUNNER_TEMP/repos.yaml"
