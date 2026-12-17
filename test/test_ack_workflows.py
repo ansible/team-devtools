@@ -483,6 +483,30 @@ def test_external_python_report_paths_are_concrete(
         shutil.rmtree(tmp_path / "sonar-coverage", ignore_errors=True)
 
 
+def test_lcov_only_disables_python_report_discovery(tmp_path: Path) -> None:
+    source = next(
+        step["run"]
+        for step in workflow("coverage.yml")["jobs"]["finalize"]["steps"]
+        if step["name"] == "Check for coverage reports"
+    )
+    checkout = tmp_path / "checkout"
+    stale_report = checkout / "coverage-reports" / "python-coverage-stale.xml"
+    stale_report.parent.mkdir(parents=True)
+    stale_report.write_text("<coverage/>")
+    reports = tmp_path / "sonar-coverage"
+    reports.mkdir()
+    (reports / "lcov.info").write_text("TN:\nSF:src/index.js\nDA:1,1\nend_of_record\n")
+    settings = tmp_path / "sonar-trusted.properties"
+    lcov_setting = f"sonar.javascript.lcov.reportPaths={reports}/**/lcov.info"
+    settings.write_text(lcov_setting + "\n")
+    env = {**os.environ, "REPORTS": str(reports), "RUNNER_TEMP": str(tmp_path)}
+    subprocess.run([sys.executable, "-c", source], cwd=checkout, env=env, check=True)
+    assert settings.read_text().splitlines() == [
+        lcov_setting,
+        "sonar.python.coverage.reportPaths=",
+    ]
+
+
 @pytest.mark.parametrize("unsafe", ("symlink", "newline", "comma"))
 def test_external_report_paths_reject_unsafe_data(tmp_path: Path, unsafe: str) -> None:
     source = next(

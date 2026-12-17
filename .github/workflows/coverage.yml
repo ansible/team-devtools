@@ -217,10 +217,10 @@ jobs:
           # Python expands globs only under projectBaseDir, but accepts existing
           # absolute filenames via its fallback. Keep artifacts outside checkout
           # and enumerate exact paths after download instead of an external glob.
-          if python_reports:
-              settings = Path(os.environ['RUNNER_TEMP'], 'sonar-trusted.properties')
-              with settings.open('a') as stream:
-                  stream.write('sonar.python.coverage.reportPaths=' + ','.join(python_reports) + '\n')
+          # An explicit empty value disables the default checkout search for LCOV-only runs.
+          settings = Path(os.environ['RUNNER_TEMP'], 'sonar-trusted.properties')
+          with settings.open('a') as stream:
+              stream.write('sonar.python.coverage.reportPaths=' + ','.join(python_reports) + '\n')
 
       - name: SonarCloud scan
         if: steps.resolve.outputs.sha != ''
