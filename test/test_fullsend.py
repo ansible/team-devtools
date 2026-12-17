@@ -34,6 +34,7 @@ def test_render(
     )
     fix = next(agent for agent in vscode["config"]["agents"] if agent["name"] == "fix")
     assert fix["enabled"] is True
+    assert fix["harness"]["validation_loop"] == {"max_iterations": 1}
     assert "/harness/fix.yaml#sha256=" in fix["source"]
     assert defaults["inference"]["auth"] == VALUES["FULLSEND_INFERENCE_AUTH"]
     config = defaults["config"]
