@@ -220,3 +220,68 @@ for (const [field, value] of [
     assert.deepEqual(await check(input), {});
   });
 }
+
+function fixRequest() {
+  const input = fixture(true);
+  input.live.body = input.context.payload.comment.body =
+    "/fs-fix Cover the empty result.\nRun tests.";
+  input.policy.repositories["ansible/vscode-ansible"].fix = true;
+  input.env.FIX_ENABLED = "true";
+  input.env.FIX_MODEL = "anthropic-vertex/example";
+  input.env.REVIEW_ENABLED = "false";
+  input.pr.head.ref = "agent/42-empty-result";
+  input.pr.user = {
+    id: 278716306,
+    login: "fullsend-ai-coder[bot]",
+    type: "Bot",
+  };
+  input.pr.labels = [];
+  return input;
+}
+
+test("maintainers and admins can fix a Coder PR independently of review", async () => {
+  for (const role of ["maintain", "admin"]) {
+    const input = fixRequest();
+    input.access.role_name = role;
+    assert.deepEqual(await check(input), { head_sha: sha, mode: "fix" });
+  }
+});
+
+for (const [field, value] of [
+  ["policy.repositories.ansible/vscode-ansible.fix", false],
+  ["env.FIX_ENABLED", ""],
+  ["env.FIX_MODEL", ""],
+  ["env.ENABLED", "false"],
+  ["access.role_name", "write"],
+  ["context.payload.issue.pull_request", null],
+  ["pr.head.ref", "main"],
+  ["pr.user.type", "User"],
+  ["pr.user.id", 42],
+  ["pr.user.login", "other[bot]"],
+  ["pr.labels", [{ name: "fullsend-no-fix" }]],
+  ["pr.labels", [{ name: "fs:fix:no-fix" }]],
+  ["pr.head.repo", { fork: true, id: 1234, private: false }],
+]) {
+  test(`deny fix when ${field} is ${JSON.stringify(value)}`, async () => {
+    const input = fixRequest();
+    input.policy.repositories["ansible/vscode-ansible"].fork_comments = true;
+    const path = field.split(".");
+    const key = path.pop();
+    const parent = path.reduce((object, part) => object[part], input);
+    parent[key] = value;
+    assert.deepEqual(await check(input), {});
+  });
+}
+
+test("require a bounded, explicit fix instruction", async () => {
+  for (const body of [
+    "/fs-fix",
+    "/fs-fix   ",
+    "/fs-fixes x",
+    `/fs-fix ${"x".repeat(10001)}`,
+  ]) {
+    const input = fixRequest();
+    input.live.body = input.context.payload.comment.body = body;
+    assert.deepEqual(await check(input), {});
+  }
+});

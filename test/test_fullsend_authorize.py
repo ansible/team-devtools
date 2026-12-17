@@ -26,8 +26,8 @@ def test_policy() -> None:
     for rule in rules.values():
         assert isinstance(rule["id"], int)
         assert rule["id"] > 0
-        assert set(rule) == {"id", "code", "review", "fork_comments"}
-        for key in ("code", "review", "fork_comments"):
+        assert set(rule) == {"id", "code", "review", "fix", "fork_comments"}
+        for key in ("code", "review", "fix", "fork_comments"):
             assert isinstance(rule[key], bool)
 
 
@@ -50,6 +50,8 @@ def test_authorization() -> None:
         "ENABLED": "FULLSEND_ENABLED",
         "CODE_ENABLED": "FULLSEND_CODER_ENABLED",
         "REVIEW_ENABLED": "FULLSEND_REVIEW_ENABLED",
+        "FIX_ENABLED": "FULLSEND_FIX_ENABLED",
+        "FIX_MODEL": "FIX_FULLSEND_MODEL",
         "CODE_MODEL": "CODE_FULLSEND_MODEL",
         "REVIEW_MODEL": "REVIEW_FULLSEND_MODEL",
         "REGION": "FULLSEND_GCP_REGION",

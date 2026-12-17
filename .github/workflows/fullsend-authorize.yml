@@ -4,10 +4,10 @@ on:
   workflow_call:
     outputs:
       mode:
-        description: "code, review, fork-comment or empty when denied"
+        description: "code, fix, review, fork-comment or empty when denied"
         value: ${{ jobs.authorize.outputs.mode }}
       head_sha:
-        description: Pull request commit checked for this review
+        description: Pull request commit checked for this command
         value: ${{ jobs.authorize.outputs.head_sha }}
 permissions:
   contents: read
@@ -23,7 +23,8 @@ jobs:
       github.event.comment.user.type == 'User' &&
       vars.FULLSEND_ENABLED == 'true' &&
       github.ref == 'refs/heads/main' &&
-      (github.event.comment.body == '/fs-code' || github.event.comment.body == '/fs-review')
+      (github.event.comment.body == '/fs-code' || github.event.comment.body == '/fs-review' ||
+       startsWith(github.event.comment.body, '/fs-fix '))
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
@@ -36,8 +37,10 @@ jobs:
         env:
           ENABLED: ${{ vars.FULLSEND_ENABLED }}
           CODE_ENABLED: ${{ vars.FULLSEND_CODER_ENABLED }}
+          FIX_ENABLED: ${{ vars.FULLSEND_FIX_ENABLED }}
           REVIEW_ENABLED: ${{ vars.FULLSEND_REVIEW_ENABLED }}
           CODE_MODEL: ${{ vars.CODE_FULLSEND_MODEL }}
+          FIX_MODEL: ${{ vars.FIX_FULLSEND_MODEL }}
           REVIEW_MODEL: ${{ vars.REVIEW_FULLSEND_MODEL }}
           REGION: ${{ vars.FULLSEND_GCP_REGION }}
         with:
@@ -51,15 +54,21 @@ jobs:
                 String(repository.id) !== env.GITHUB_REPOSITORY_ID ||
                 env.ENABLED !== 'true' || issue.state !== 'open') return;
 
-            const review = Boolean(issue.pull_request);
-            const role = review ? 'review' : 'code';
-            if (comment.body !== '/fs-' + role || sender.type !== 'User' ||
+            const isPR = Boolean(issue.pull_request);
+            const fix = isPR && comment.body.startsWith('/fs-fix ');
+            const role = fix ? 'fix' : isPR ? 'review' : 'code';
+            if (fix) {
+              const instruction = comment.body.slice('/fs-fix '.length);
+              if (!instruction.trim() || Buffer.byteLength(instruction) > 10000) return;
+            } else if (comment.body !== '/fs-' + role) return;
+            if (sender.type !== 'User' ||
                 sender.id !== comment.user.id || comment.user.type !== 'User' ||
                 sender.login !== env.GITHUB_ACTOR || String(sender.id) !== env.GITHUB_ACTOR_ID ||
                 comment.created_at !== comment.updated_at) return;
 
-            const model = review ? env.REVIEW_MODEL : env.CODE_MODEL;
-            if ((review ? env.REVIEW_ENABLED : env.CODE_ENABLED) !== 'true' ||
+            const prefix = role.toUpperCase();
+            const model = env[prefix + '_MODEL'];
+            if (env[prefix + '_ENABLED'] !== 'true' ||
                 !/^(anthropic-vertex|google-vertex)\/[A-Za-z0-9][A-Za-z0-9._@-]*$/.test(model) ||
                 !/^(global|[a-z]+-[a-z]+[0-9]+)$/.test(env.REGION)) return;
 
@@ -94,13 +103,19 @@ jobs:
 
             let mode = role;
             let sha;
-            if (review) {
+            if (isPR) {
               const { data: pr } = await github.rest.pulls.get({
                 ...repo, pull_number: issue.number
               });
               if (pr.state !== 'open' || pr.base.repo.id !== repository.id ||
                   pr.base.ref !== repository.default_branch || !pr.head.repo ||
                   !/^[0-9a-f]{40}$/.test(pr.head.sha)) return;
+              // Fix can push to the source branch. Never downgrade it to a fork review.
+              if (fix && (pr.head.repo.id !== repository.id ||
+                  pr.user?.type !== 'Bot' || pr.user.id !== 278716306 ||
+                  pr.user.login !== 'fullsend-ai-coder[bot]' ||
+                  !pr.head.ref?.startsWith('agent/') ||
+                  pr.labels.some(({ name }) => ['fullsend-no-fix', 'fs:fix:no-fix'].includes(name)))) return;
               if (pr.head.repo.id !== repository.id) {
                 if (rule.fork_comments !== true || pr.head.repo.fork !== true ||
                     pr.head.repo.private !== false) return;
