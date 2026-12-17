@@ -158,3 +158,16 @@ replace live fork/Sonar permission and secret validation during rollout.
 [Reviewed scanner entrypoint](https://github.com/SonarSource/sonarqube-scan-action/blob/d209202bc7d53ff1cc128f7f907dac145c9d6ae9/src/main/index.js)
 [Reviewed scanner execution](https://github.com/SonarSource/sonarqube-scan-action/blob/d209202bc7d53ff1cc128f7f907dac145c9d6ae9/src/main/run-sonar-scanner.js)
 [CodeQL high-severity checkout query](https://github.com/github/codeql/blob/main/actions/ql/src/Security/CWE-829/UntrustedCheckoutHigh.ql)
+
+## External Python coverage discovery
+
+Coverage artifacts remain outside the source checkout. After download, the
+trusted follower enumerates Python coverage files and passes concrete absolute
+filenames to the sensor, whose absolute-file fallback accepts existing files.
+An absolute wildcard cannot use that fallback. Report paths must remain inside
+the artifact directory and must not contain property/list separators.
+Unit checks establish path generation and rejection behavior. A live
+[scan](https://github.com/ansible/team-devtools/actions/runs/49475241280)
+imported external Python reports for PR #555 and published 42.7% coverage
+across 462 lines to cover. Consumers must re-pin after the shared fix merges.
+The temporary manual smoke job was removed after recording the evidence.

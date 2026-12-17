@@ -451,3 +451,86 @@ def test_only_direct_ack_entry_has_the_listener_display_name() -> None:
     assert names == ["ack", "ack check", "ack compatibility"]
     assert workflow("ack-update.yml")[True]["workflow_run"]["workflows"] == ["ack"]
     assert set(workflow("ack.yml")[True]) == {"workflow_call"}
+
+
+@pytest.mark.parametrize("nested", (False, True))
+def test_external_python_report_paths_are_concrete(
+    tmp_path: Path, *, nested: bool
+) -> None:
+    source = next(
+        step["run"]
+        for step in workflow("coverage.yml")["jobs"]["finalize"]["steps"]
+        if step["name"] == "Check for coverage reports"
+    )
+    try:
+        reports = tmp_path / "sonar-coverage"
+        report = (
+            reports / "artifact" / "nested" / "coverage.xml"
+            if nested
+            else reports / "coverage.xml"
+        )
+        report.parent.mkdir(parents=True)
+        report.write_text("<coverage/>")
+        settings = tmp_path / "sonar-trusted.properties"
+        settings.write_text("sonar.sources=src/\n")
+        env = {**os.environ, "REPORTS": str(reports), "RUNNER_TEMP": str(tmp_path)}
+        subprocess.run([sys.executable, "-c", source], env=env, check=True)
+        properties = settings.read_text()
+        assert f"sonar.python.coverage.reportPaths={report}\n" in properties
+        assert "**" not in properties
+        assert report.is_file()
+    finally:
+        shutil.rmtree(tmp_path / "sonar-coverage", ignore_errors=True)
+
+
+def test_lcov_only_disables_python_report_discovery(tmp_path: Path) -> None:
+    source = next(
+        step["run"]
+        for step in workflow("coverage.yml")["jobs"]["finalize"]["steps"]
+        if step["name"] == "Check for coverage reports"
+    )
+    checkout = tmp_path / "checkout"
+    stale_report = checkout / "coverage-reports" / "python-coverage-stale.xml"
+    stale_report.parent.mkdir(parents=True)
+    stale_report.write_text("<coverage/>")
+    reports = tmp_path / "sonar-coverage"
+    reports.mkdir()
+    (reports / "lcov.info").write_text("TN:\nSF:src/index.js\nDA:1,1\nend_of_record\n")
+    settings = tmp_path / "sonar-trusted.properties"
+    lcov_setting = f"sonar.javascript.lcov.reportPaths={reports}/**/lcov.info"
+    settings.write_text(lcov_setting + "\n")
+    env = {**os.environ, "REPORTS": str(reports), "RUNNER_TEMP": str(tmp_path)}
+    subprocess.run([sys.executable, "-c", source], cwd=checkout, env=env, check=True)
+    assert settings.read_text().splitlines() == [
+        lcov_setting,
+        "sonar.python.coverage.reportPaths=",
+    ]
+
+
+@pytest.mark.parametrize("unsafe", ("symlink", "newline", "comma"))
+def test_external_report_paths_reject_unsafe_data(tmp_path: Path, unsafe: str) -> None:
+    source = next(
+        step["run"]
+        for step in workflow("coverage.yml")["jobs"]["finalize"]["steps"]
+        if step["name"] == "Check for coverage reports"
+    )
+    # Remove malicious filenames even when assertions fail: CI uploads tmp_path.
+    try:
+        reports = tmp_path / "sonar-coverage"
+        reports.mkdir()
+        if unsafe == "symlink":
+            outside = tmp_path / "outside.xml"
+            outside.write_text("<coverage/>")
+            (reports / "coverage.xml").symlink_to(outside)
+        else:
+            parent = reports / (
+                "bad\nproperty=x" if unsafe == "newline" else "bad,path"
+            )
+            parent.mkdir()
+            (parent / "coverage.xml").write_text("<coverage/>")
+        env = {**os.environ, "REPORTS": str(reports), "RUNNER_TEMP": str(tmp_path)}
+        result = subprocess.run([sys.executable, "-c", source], env=env, check=False)
+        assert result.returncode != 0
+        assert not (tmp_path / "sonar-trusted.properties").exists()
+    finally:
+        shutil.rmtree(tmp_path / "sonar-coverage", ignore_errors=True)
