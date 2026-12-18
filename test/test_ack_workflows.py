@@ -243,6 +243,7 @@ def test_scanner_config_excludes_executable_properties(tmp_path: Path) -> None:
     }
     subprocess.run([sys.executable, "-c", settings], cwd=tmp_path, env=env, check=True)
     result = (tmp_path / "sonar-trusted.properties").read_text()
+    assert "sonar.javascript.lcov.reportPaths" not in result
     assert "sonar.sources=src/" in result
     assert "evil" not in result
     assert "attacker.invalid" not in result
@@ -477,13 +478,15 @@ def test_external_python_report_paths_are_concrete(
         subprocess.run([sys.executable, "-c", source], env=env, check=True)
         properties = settings.read_text()
         assert f"sonar.python.coverage.reportPaths={report}\n" in properties
+        assert "sonar.javascript.lcov.reportPaths" not in properties
         assert "**" not in properties
         assert report.is_file()
     finally:
         shutil.rmtree(tmp_path / "sonar-coverage", ignore_errors=True)
 
 
-def test_lcov_only_disables_python_report_discovery(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mixed", (False, True))
+def test_external_lcov_paths_are_concrete(tmp_path: Path, *, mixed: bool) -> None:
     source = next(
         step["run"]
         for step in workflow("coverage.yml")["jobs"]["finalize"]["steps"]
@@ -495,20 +498,30 @@ def test_lcov_only_disables_python_report_discovery(tmp_path: Path) -> None:
     stale_report.write_text("<coverage/>")
     reports = tmp_path / "sonar-coverage"
     reports.mkdir()
-    (reports / "lcov.info").write_text("TN:\nSF:src/index.js\nDA:1,1\nend_of_record\n")
+    nested = reports / "linux.zip" / "coverage" / "unit" / "lcov.info"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("TN:\nSF:src/index.js\nDA:1,1\nend_of_record\n")
+    direct = reports / "lcov.info"
+    direct.write_text(nested.read_text())
+    python_report = reports / "coverage.xml"
+    if mixed:
+        python_report.write_text("<coverage/>")
     settings = tmp_path / "sonar-trusted.properties"
-    lcov_setting = f"sonar.javascript.lcov.reportPaths={reports}/**/lcov.info"
-    settings.write_text(lcov_setting + "\n")
+    settings.write_text("sonar.sources=src/\n")
     env = {**os.environ, "REPORTS": str(reports), "RUNNER_TEMP": str(tmp_path)}
     subprocess.run([sys.executable, "-c", source], cwd=checkout, env=env, check=True)
     assert settings.read_text().splitlines() == [
-        lcov_setting,
-        "sonar.python.coverage.reportPaths=",
+        "sonar.sources=src/",
+        f"sonar.python.coverage.reportPaths={python_report if mixed else ''}",
+        f"sonar.javascript.lcov.reportPaths={direct},{nested}",
     ]
 
 
 @pytest.mark.parametrize("unsafe", ("symlink", "newline", "comma"))
-def test_external_report_paths_reject_unsafe_data(tmp_path: Path, unsafe: str) -> None:
+@pytest.mark.parametrize("filename", ("coverage.xml", "lcov.info"))
+def test_external_report_paths_reject_unsafe_data(
+    tmp_path: Path, unsafe: str, filename: str
+) -> None:
     source = next(
         step["run"]
         for step in workflow("coverage.yml")["jobs"]["finalize"]["steps"]
@@ -521,13 +534,13 @@ def test_external_report_paths_reject_unsafe_data(tmp_path: Path, unsafe: str) -
         if unsafe == "symlink":
             outside = tmp_path / "outside.xml"
             outside.write_text("<coverage/>")
-            (reports / "coverage.xml").symlink_to(outside)
+            (reports / filename).symlink_to(outside)
         else:
             parent = reports / (
                 "bad\nproperty=x" if unsafe == "newline" else "bad,path"
             )
             parent.mkdir()
-            (parent / "coverage.xml").write_text("<coverage/>")
+            (parent / filename).write_text("<coverage/>")
         env = {**os.environ, "REPORTS": str(reports), "RUNNER_TEMP": str(tmp_path)}
         result = subprocess.run([sys.executable, "-c", source], env=env, check=False)
         assert result.returncode != 0
