@@ -25,7 +25,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event.comment.body == '/fs-code' || github.event.comment.body == '/fs-review' ||
        startsWith(github.event.comment.body, '/fs-fix '))
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 2
     outputs:
       mode: ${{ steps.check.outputs.mode }}
