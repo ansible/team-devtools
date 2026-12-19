@@ -24,7 +24,7 @@ jobs:
                   /^BREAKING CHANGE: /im.test(pr.body || '')) labels.push('breaking');
               if (/^(?:\[[^\]]+\]\s*)*feat(\([^)]+\))?:/i.test(title)) labels.push('feat');
               if (/^(?:\[[^\]]+\]\s*)*fix(\([^)]+\))?:/i.test(title)) labels.push('fix');
-              if (/^(?:\[[^\]]+\]\s*)*(chore|build|ci|test|style)(\([^)]+\))?:/i.test(title) ||
+              if (/^(?:\[[^\]]+\]\s*)*(chore|build|ci|docs|test|style)(\([^)]+\))?:/i.test(title) ||
                   /pre-commit autoupdate/i.test(title)) labels.push('chore');
               return labels;
             }
@@ -38,5 +38,5 @@ jobs:
             // Like Portal, accept a conventional title while trusted labeling catches up.
             // The privileged follow-up independently fetches and validates the current PR.
             if (!existing && inferLabels(pr).length === 0) {
-              core.setFailed('Requires a breaking, chore, feat, or fix label, or a matching conventional-commit title.');
+              core.setFailed('Requires a breaking, chore, feat, or fix label, or a matching conventional-commit title (including docs:).');
             }

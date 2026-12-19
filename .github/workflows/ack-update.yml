@@ -95,7 +95,7 @@ jobs:
                   /^BREAKING CHANGE: /im.test(pr.body || '')) labels.push('breaking');
               if (/^(?:\[[^\]]+\]\s*)*feat(\([^)]+\))?:/i.test(title)) labels.push('feat');
               if (/^(?:\[[^\]]+\]\s*)*fix(\([^)]+\))?:/i.test(title)) labels.push('fix');
-              if (/^(?:\[[^\]]+\]\s*)*(chore|build|ci|test|style)(\([^)]+\))?:/i.test(title) ||
+              if (/^(?:\[[^\]]+\]\s*)*(chore|build|ci|docs|test|style)(\([^)]+\))?:/i.test(title) ||
                   /pre-commit autoupdate/i.test(title)) labels.push('chore');
               return labels;
             }
