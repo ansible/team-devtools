@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   update_release_draft:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment: push
     permissions:
       contents: write # release-drafter updates draft releases
@@ -37,7 +37,7 @@ jobs:
           token: ${{ secrets.BOT_PAT }}
 
       - name: Install the latest version of uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.14"
 
@@ -51,7 +51,7 @@ jobs:
 
       - name: Run release drafter
         id: release_drafter
-        uses: release-drafter/release-drafter@72967cdc98ddd3160f1fc3dff619de365e137dd0 # v7
+        uses: release-drafter/release-drafter@219950ee989b0cc9e6515de35a006bb6686309b7 # v8
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -65,7 +65,7 @@ jobs:
 
       - name: Get previous tag
         id: previoustag
-        uses: WyriHaximus/github-action-get-previous-tag@83f26fea93bc7efcbca2eb5591f5eaaf66b8f206 # v2.1.0
+        uses: WyriHaximus/github-action-get-previous-tag@07f61395d55b03e973a3efc7478607204fafd243 # v2.2.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

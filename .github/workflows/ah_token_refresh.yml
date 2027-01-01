@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   refresh:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment: ${{ inputs.environment }}
     steps:
       - name: Refresh the automation hub token
