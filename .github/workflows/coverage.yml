@@ -31,7 +31,7 @@ permissions:
 jobs:
   finalize:
     name: finalize
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Validate source run and resolve the current PR
         id: resolve
@@ -181,7 +181,7 @@ jobs:
       # Keep them outside the checkout so they cannot overwrite source/config.
       - name: Download coverage from the validated run
         if: steps.resolve.outputs.sha != ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: ${{ inputs.artifact-pattern }}
           path: ${{ runner.temp }}/sonar-coverage
@@ -224,7 +224,7 @@ jobs:
 
       - name: SonarCloud scan
         if: steps.resolve.outputs.sha != ''
-        uses: SonarSource/sonarqube-scan-action@d209202bc7d53ff1cc128f7f907dac145c9d6ae9 # v8
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9
         env:
           SONAR_TOKEN: ${{ secrets.CICD_ORG_SONAR_TOKEN_CICD_BOT }}
         with:
